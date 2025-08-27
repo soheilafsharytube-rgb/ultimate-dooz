@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Ultimate Tic‑Tac‑Toe — P2P WebRTC (single file)</title>
+<style>
+  :root{--bg:#071029;--panel:#0b1430;--ink:#e6eef8;--muted:#8fa3c6;--accent:#7c5cff;--lose:#ef4444;--win:#22c55e}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;background:radial-gradient(circle at 10% 10%, #0f2048 0%, var(--bg) 60%);font-family:Inter,ui-sans-serif,system-ui,Segoe UI,Roboto,Arial;color:var(--ink);display:flex;align-items:center;justify-content:center;padding:20px}
+  .wrap{width:min(1100px,98vw);display:grid;grid-template-columns:1.1fr .9fr;gap:18px}
+  .card{background:linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,.02));border:1px solid rgba(255,255,255,.06);border-radius:18px;padding:16px}
+  h1{margin:0 0 8px 0;font-size:18px}
+  .small{font-size:13px;color:var(--muted)}
+  .board-big{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;background:transparent}
+  .mini{background:linear-gradient(180deg, rgba(255,255,255,.01), rgba(255,255,255,.02));border-radius:10px;padding:6px;display:grid;grid-template-columns:repeat(3,1fr);gap:6px;border:1px solid rgba(255,255,255,.04)}
+  .cell{aspect-ratio:1/1;border-radius:8px;background:rgba(255,255,255,.02);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:clamp(12px,3.8vw,20px);cursor:pointer;user-select:none;border:1px solid rgba(255,255,255,.03);transition:transform .06s}
+  .cell:hover{transform:translateY(-2px)}
+  .cell.disabled{cursor:not-allowed;opacity:.5}
+  .mini.won{box-shadow: inset 0 0 0 2px rgba(34,197,94,.08);}
+  .mini.lost{box-shadow: inset 0 0 0 2px rgba(239,68,68,.08);} 
+  .mini .overlay{position:absolute;pointer-events:none}
+  .meta{display:flex;gap:8px;align-items:center;margin-top:8px}
+  .pill{padding:6px 10px;border-radius:999px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.04);font-weight:700}
+  .controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  textarea{width:100%;height:110px;background:transparent;border:1px solid rgba(255,255,255,.05);padding:8px;border-radius:8px;color:var(--ink);resize:vertical}
+  .log{height:160px;overflow:auto;background:rgba(0,0,0,.2);border-radius:8px;padding:8px;font-family:ui-monospace,monospace;font-size:12px}
+  .btn{appearance:none;border:none;padding:8px 12px;border-radius:10px;background:linear-gradient(180deg,var(--accent),#5b36d9);color:white;font-weight:800;cursor:pointer}
+  .btn.alt{background:linear-gradient(180deg,#122030,#0b1a2b)}
+  .status{margin-top:10px;color:var(--muted)}
+  .highlight{outline:3px solid rgba(124,92,255,.15);outline-offset:3px}
+  .wonBadge{font-size:18px;font-weight:900;color:var(--win)}
+  .lostBadge{font-size:18px;font-weight:900;color:var(--lose)}
+  .center{display:flex;align-items:center;justify-content:center}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Ultimate Tic‑Tac‑Toe <span class="small">(P2P WebRTC — copy/paste signaling)</span></h1>
+      <div class="meta">
+        <div class="pill" id="you">You: —</div>
+        <div class="pill" id="turn">Turn: —</div>
+        <div class="pill" id="nextBox">Next board: —</div>
+        <div class="pill" id="lat">Latency: —</div>
+      </div>
+
+      <div style="margin-top:12px;">
+        <div id="gameArea">
+          <div class="board-big" id="big"></div>
+          <div class="status" id="result"></div>
+          <div style="margin-top:8px;">
+            <button class="btn" id="btnReset">New round</button>
+            <button class="btn alt" id="btnHints">Toggle Hints</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h1>Connection</h1>
+      <div class="small">Role</div>
+      <div style="display:flex;gap:8px;margin-top:8px;">
+        <button class="btn" id="host">I'm Host</button>
+        <button class="btn" id="guest">I'm Guest</button>
+      </div>
+
+      <div id="hostBox" style="margin-top:10px;display:none">
+        <div class="small">Generate Offer, send to friend, paste their Answer, then Connect</div>
+        <div class="controls" style="margin-top:8px;">
+          <button class="btn" id="genOffer">Generate Offer</button>
+          <button class="btn alt" id="connWithAns">Connect (with Answer)</button>
+        </div>
+        <div style="margin-top:8px" class="small">Offer (send to friend)</div>
+        <textarea id="offerOut" readonly></textarea>
+        <div class="small" style="margin-top:8px">Friend's Answer (paste here)</div>
+        <textarea id="answerIn" placeholder="Paste friend's Answer..."></textarea>
+      </div>
+
+      <div id="guestBox" style="margin-top:10px;display:none">
+        <div class="small">Paste friend's Offer, create Answer and send it back</div>
+        <div class="controls" style="margin-top:8px;"><button class="btn" id="makeAnswer">Create Answer</button></div>
+        <div class="small" style="margin-top:8px">Friend's Offer</div>
+        <textarea id="offerIn" placeholder="Paste friend's Offer..."></textarea>
+        <div class="small" style="margin-top:8px">Your Answer (send to friend)</div>
+        <textarea id="answerOut" readonly></textarea>
+      </div>
+
+      <div style="margin-top:12px">
+        <h2 class="small">Connection log</h2>
+        <div class="log" id="log"></div>
+      </div>
+
+    </div>
+  </div>
+
+<script>
+// --- Game model for Ultimate TicTacToe ---
+// Big board contains 9 small boards; each small board is 3x3. Players alternate; move in cell c of small board b forces opponent to play in small board c.
+
+const logEl = id => document.getElementById(id);
+const log = (t)=>{ logEl('log').textContent += `
+${new Date().toLocaleTimeString()} ${t}`; logEl('log').scrollTop = logEl('log').scrollHeight }
+
+let pc, dc, isHost=false, connected=false; const ice = [{urls:'stun:stun.l.google.com:19302'}];
+let mySymbol='X', their='O', myTurn=false; let latency=0,lastPing=0,pingInt=null;
+let hints=true;
+
+// Game state
+let smalls = Array.from({length:9}, ()=> Array(9).fill('')); // 9 small boards each 9 cells
+let smallResult = Array(9).fill(null); // null | 'X'|'O'|'D' (draw)
+let bigResult = null; // winner of big board
+let nextBoard = -1; // -1 means free to play anywhere
+
+// UI build
+const big = document.getElementById('big');
+function buildUI(){ big.innerHTML='';
+  for(let bi=0;bi<9;bi++){
+    const mini = document.createElement('div'); mini.className='mini center'; mini.dataset.bi=bi; mini.style.position='relative';
+    mini.addEventListener('click',()=>{});
+    for(let ci=0;ci<9;ci++){
+      const cell = document.createElement('div'); cell.className='cell'; cell.dataset.bi=bi; cell.dataset.ci=ci; cell.onclick = onCellClick; cell.textContent='';
+      mini.appendChild(cell);
+    }
+    big.appendChild(mini);
+  }
+  render();
+}
+
+function render(){
+  // update cells
+  for(let bi=0;bi<9;bi++){
+    const mini = big.children[bi];
+    mini.classList.remove('won','lost');
+    if(smallResult[bi]==='X'){ mini.classList.add('won'); }
+    if(smallResult[bi]==='O'){ mini.classList.add('lost'); }
+    for(let ci=0;ci<9;ci++){
+      const cell = mini.children[ci];
+      cell.textContent = smalls[bi][ci] || '';
+      cell.classList.toggle('disabled', !!smalls[bi][ci] || !isPlayable(bi,ci));
+    }
+    // highlight next board
+    mini.classList.toggle('highlight', nextBoard===-1 ? false : nextBoard===bi);
+  }
+  document.getElementById('you').textContent = `You: ${mySymbol}`;
+  document.getElementById('turn').textContent = `Turn: ${myTurn? 'You' : 'Them'}`;
+  document.getElementById('nextBox').textContent = `Next board: ${nextBoard===-1? 'Any' : nextBoard}`;
+  document.getElementById('lat').textContent = `Latency: ${latency? latency+' ms' : '—'}`;
+  // big result
+  if(bigResult){ document.getElementById('result').textContent = bigResult===mySymbol? 'You win the match! 🏆' : 'They win the match.'; }
+  else if(smallResult.every(s=> s)){
+    // if all small boards finished, big is draw
+    document.getElementById('result').textContent = 'Match over — draw.';
+  } else document.getElementById('result').textContent = '';
+}
+
+function isPlayable(bi,ci){ if(bigResult) return false; if(smallResult[bi]) return false; if(smalls[bi][ci]) return false; if(nextBoard===-1) return true; return nextBoard===bi; }
+
+function onCellClick(e){
+  const bi = Number(e.currentTarget.dataset.bi); const ci = Number(e.currentTarget.dataset.ci);
+  if(!myTurn) return; if(!isPlayable(bi,ci)) return;
+  // make move locally
+  makeMove(bi,ci,mySymbol,true);
+}
+
+function makeMove(bi,ci,who,emit){ smalls[bi][ci]=who; // resolve small board
+  const w = checkWinner(smalls[bi]); if(w) smallResult[bi]=w; else if(smalls[bi].every(x=>x)) smallResult[bi]='D';
+  // determine nextBoard
+  nextBoard = smallResult[ci] ? -1 : ci;
+  // check big winner
+  const bigWin = checkWinner(smallResult.map(s=> s==='D'?null:s)); if(bigWin) bigResult=bigWin;
+  // flip turn
+  myTurn = !myTurn;
+  render();
+  if(emit) send({t:'move',bi,ci,who});
+}
+
+function checkWinner(arr){ const L=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]]; for(const [a,b,c] of L){ if(arr[a] && arr[a]===arr[b] && arr[a]===arr[c]) return arr[a]; } return null; }
+
+function resetBoard(emit){ smalls = Array.from({length:9}, ()=> Array(9).fill('')); smallResult = Array(9).fill(null); bigResult=null; nextBoard=-1; myTurn = (mySymbol==='X'); render(); if(emit) send({t:'reset'}); }
+
+// --- WebRTC signaling (manual copy/paste) ---
+function setupPeer(){ pc = new RTCPeerConnection({iceServers:ice}); pc.onicecandidate = ()=>{}; pc.onconnectionstatechange = ()=>{ log('pc: '+pc.connectionState); if(pc.connectionState==='connected') onConnected(); if(pc.connectionState==='disconnected' || pc.connectionState==='failed') { connected=false; stopPing(); } };
+  pc.ondatachannel = e => { dc = e.channel; wireDC(); };
+}
+function wireDC(){ dc.onopen = ()=>{ connected=true; log('Datachannel open'); onConnected(); startPing(); };
+  dc.onclose = ()=>{ connected=false; log('Datachannel closed'); stopPing(); };
+  dc.onmessage = e => { const m = JSON.parse(e.data); if(m.t==='move'){ if(m.who===their) makeMove(m.bi,m.ci,their,false); else makeMove(m.bi,m.ci,m.who,false); }
+    if(m.t==='reset') resetBoard(false);
+    if(m.t==='ping') dc.send(JSON.stringify({t:'pong',ts:m.ts}));
+    if(m.t==='pong' && m.ts===lastPing) latency = Date.now()-lastPing, render();
+  };
+}
+function startPing(){ stopPing(); ping(); pingInt = setInterval(ping,2000); }
+function stopPing(){ if(pingInt) clearInterval(pingInt); pingInt=null; }
+function ping(){ if(!dc || dc.readyState!=='open') return; lastPing=Date.now(); dc.send(JSON.stringify({t:'ping',ts:lastPing})); }
+function send(obj){ if(dc && dc.readyState==='open') dc.send(JSON.stringify(obj)); }
+
+// UI wiring for signaling
+document.getElementById('host').onclick = ()=>{ isHost=true; document.getElementById('hostBox').style.display='block'; document.getElementById('guestBox').style.display='none'; log('Role: Host'); }
+document.getElementById('guest').onclick = ()=>{ isHost=false; document.getElementById('guestBox').style.display='block'; document.getElementById('hostBox').style.display='none'; log('Role: Guest'); }
+
+// Offer/Answer handlers
+document.getElementById('genOffer').onclick = async ()=>{
+  setupPeer(); dc = pc.createDataChannel('uttt'); wireDC(); const offer = await pc.createOffer(); await pc.setLocalDescription(offer);
+  await waitIceGathering(pc);
+  document.getElementById('offerOut').value = JSON.stringify(pc.localDescription);
+  log('Offer generated');
+};
+
+document.getElementById('connWithAns').onclick = async ()=>{
+  const text = document.getElementById('answerIn').value.trim(); if(!text) return alert('Paste answer');
+  try{ const ans = JSON.parse(text); await pc.setRemoteDescription(ans); log('Answer set'); }catch(e){ alert('Invalid JSON'); }
+};
+
+document.getElementById('makeAnswer').onclick = async ()=>{
+  const txt = document.getElementById('offerIn').value.trim(); if(!txt) return alert('Paste offer');
+  try{ setupPeer(); const offer = JSON.parse(txt); await pc.setRemoteDescription(offer); const answer = await pc.createAnswer(); await pc.setLocalDescription(answer); await waitIceGathering(pc); document.getElementById('answerOut').value = JSON.stringify(pc.localDescription); log('Answer created'); }
+  catch(e){ alert('Invalid Offer'); }
+};
+
+async function waitIceGathering(pcRef){ if(pcRef.iceGatheringState==='complete') return; await new Promise(res=>{ const cb = ()=>{ if(pcRef.iceGatheringState==='complete'){ pcRef.removeEventListener('icegatheringstatechange',cb); res(); }}; pcRef.addEventListener('icegatheringstatechange',cb); }); }
+
+function onConnected(){ // decide symbols
+  mySymbol = isHost? 'X' : 'O'; their = mySymbol==='X'? 'O':'X'; myTurn = isHost; render(); }
+
+// other UI
+document.getElementById('btnReset').onclick = ()=> resetBoard(true);
+document.getElementById('btnHints').onclick = ()=>{ hints=!hints; document.getElementById('btnHints').textContent = hints? 'Hints: On' : 'Hints: Off'; }
+
+// incoming data handling already in wireDC
+
+// create UI and initialize
+buildUI(); resetBoard(false);
+
+// allow keyboard shortcuts for debugging
+window.addEventListener('keydown',(e)=>{ if(e.key==='r') resetBoard(true); });
+
+log('Ready — save this page as an .html file to share or open locally.');
+</script>
+</body>
+</html>
